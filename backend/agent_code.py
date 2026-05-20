@@ -314,7 +314,8 @@ def analyze_system(build_output, test_result, vision_events, action_log, browser
     return d
 '''
 
-TOOLS_VISION_PY = '''import time
+TOOLS_VISION_PY = '''import asyncio
+import time
 from dataclasses import dataclass, asdict
 from typing import Optional
 import cv2, mss, numpy as np
@@ -368,12 +369,12 @@ class ContinuousPerception:
             events.append(VisionEvent(now, "error_like_red_region", min(1.0, rr*12), {"red_ratio": round(rr,5)}))
         return events
 
-    def stream_events(self, seconds: int = 6) -> list[dict]:
+    async def stream_events(self, seconds: int = 6) -> list[dict]:
         out = []; interval = 1.0 / CAPTURE_FPS; end = time.time() + seconds
         while time.time() < end:
             s = time.time()
             out.extend(asdict(e) for e in self.analyze_once())
-            time.sleep(max(0.0, interval - (time.time() - s)))
+            await asyncio.sleep(max(0.0, interval - (time.time() - s)))
         return out
 '''
 
@@ -423,7 +424,7 @@ def try_interactions(actor: ActionExecutor):
 def fix_code(code, diag, build_out, test_res):
     return call_llm(f"Fix this web app. Code:\\n{code}\\nDiagnosis:\\n{json.dumps(diag)}\\nBuild:{build_out}\\nTest:{json.dumps(test_res)}\\nReturn only corrected code that renders 'Hello'.")
 
-def run_phase1():
+async def run_phase1():
     model = get_selected_model()
     if not Path(PROJECT_FILE).exists(): build_project()
     perception = ContinuousPerception()
@@ -433,7 +434,7 @@ def run_phase1():
         browser = BrowserSession(); browser.start(APP_URL, headless=True)
         actor = ActionExecutor(browser.page)
         log = try_interactions(actor)
-        events = perception.stream_events(seconds=6)
+        events = await perception.stream_events(seconds=6)
         snap = browser.snapshot(); test_res = run_test(browser.page)
         diag = analyze_system(build_out, test_res, events, log, snap)
         save_memory({"selected_model": model, "attempt": attempt, "action_log": log,
@@ -447,6 +448,7 @@ def run_phase1():
 '''
 
 MAIN_PY = '''from __future__ import annotations
+import asyncio
 from config import HF_CACHE_DIR
 from models.registry import build_model_registry
 from models.selector import select_best_local_model
@@ -458,7 +460,7 @@ def main():
     print(f"Using local HF model: {model['repo_id']}")
     print(f"Path: {model['path']}")
     print(f"Capabilities: {model['capabilities']}")
-    run_phase1()
+    asyncio.run(run_phase1())
 
 if __name__ == "__main__":
     main()
